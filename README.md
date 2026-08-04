@@ -1,135 +1,106 @@
-# Waypoint Analytics — Mobility & POI Reasoning Benchmark
+# Waypoint Analytics — MobilityQA-Bench
 
-A multi-task benchmark for mobility and Point-of-Interest (POI) reasoning, built on the
-[Massive-STEPS](https://github.com/cruiseresearchgroup/Massive-STEPS) check-in dataset
-(2013 and 2018, multiple cities). A deployed web application hosts all five tasks, their
-items, and per-task evaluation.
+A multi-task benchmark for evaluating LLM reasoning over human mobility and POI
+check-in data, built on the [Massive-STEPS](https://arxiv.org/abs/2505.11239)
+dataset. Beyond scoring models, the benchmark tests whether its own labels and
+metrics measure what they claim.
 
-**Live app:** https://waypoint-analytics.up.railway.app/
+**Live app:** https://waypoint-analytics.up.railway.app
 
-Group 13 · DATA5925
+DATA5925 · Group 13 · UNSW
 
-## Tasks
+---
 
-All tasks are evaluated with a zero-shot LLM (Gemini 2.5-flash) so results are comparable.
-Multiple-choice tasks are scored by exact-match accuracy and macro-F1; open-answer tasks
-by an LLM judge against a per-item rubric.
+## Overview
 
-| # | Task | Answer type | Status |
-|---|------|-------------|--------|
-| 1 | Next-POI Category QA | multiple choice | evaluated (accuracy) |
-| 2 | Weekday vs Weekend QA | binary | evaluated (accuracy) |
-| 3 | Two-Period Change Detection QA | open + label | evaluated (baseline + zero-shot LLM + reasoning) |
-| 4 | Zero-Shot POI Reasoning QA | open | evaluated (reasoning judge) |
-| 5 | User Preference Shift QA | multiple choice | evaluated (accuracy) · items being scaled |
+Five tasks over one shared record schema, spanning 15 cities across two time
+periods (2013 and 2018). Each trajectory is represented identically across
+tasks, so results are comparable across five distinct reasoning skills. Tasks
+are evaluated zero-shot on Gemini 2.5 Flash as the baseline model.
 
-Task 3 is the worked reference: real multi-city items built from Massive-STEPS, a majority
-baseline, and a zero-shot LLM track (both predict the same change label; the LLM's written
-reasoning is scored separately against a rubric). Each task's numbers are under its
-**Evaluate** tab in the app.
+The central question: **which kinds of mobility reasoning can an LLM actually
+do, and how would you know if the benchmark itself is measuring the right
+thing?**
 
-## Setup
+---
 
-```bash
-pip install -r requirements.txt
-python app.py            # http://localhost:8000
-```
+## Tasks and results
 
-The app loads each task's items from `data/<task_id>_items.jsonl` into memory (no
-database). A task tab goes live once its items file is present, and shows an Evaluate tab
-once its `data/<task_id>_results.json` exists.
+| # | Task                | Type          | Items         | Result       | Baseline        |
+|---|---------------------|---------------|---------------|--------------|-----------------|
+| 1 | Next-POI category   | closed        | 400           | 0.268 acc    | 0.25 (chance)   |
+| 2 | Weekday vs weekend  | closed        | 385           | 0.686 acc    | 0.50 (chance)   |
+| 3 | Change detection    | hybrid        | 9 + 77 probes | see below    | 0.56 (majority) |
+| 4 | Zero-shot reasoning | open (judged) | 385           | 0.68 (floor) | —               |
+| 5 | Preference shift    | closed        | 385           | 0.600 acc    | 0.31 (majority) |
 
-## Task 3 pipeline (reproduce the results)
+**Task 3 (change detection)** is the benchmark's core finding. The model matches
+the rule-derived gold label on only 22% of cities but reads the underlying
+distributions almost perfectly: 97% on 77 exact-match factual probes over the
+same data, across three models (probe accuracy 80–100%, label flat 22–44%). The
+label schema names only the theme that *rose* most, so by construction it cannot
+express a decline. The probe result is judge-independent and isolates the
+model's ability to read the data from its ability to reproduce the label
+construction. This is a measurement limitation, not a model limitation.
 
-```bash
-# 1. pull a city from Massive-STEPS and flatten to check-ins
-python src/fetch_city.py --city Sydney --out data/sydney_checkins.csv
-
-# 2. check the 2013/2018 user overlap (decides the unit)
-python src/user_overlap.py --checkins data/sydney_checkins.csv
-
-# 3. build city-level items (repeat per city; appends)
-python src/build_items.py --checkins data/sydney_checkins.csv --city Sydney --unit city
-
-# 4. zero-shot LLM track + baseline + scoreboard (set an API key first)
-python src/llm_zeroshot.py --model gemini-2.5-flash
-python src/ml_baseline.py
-python src/scoreboard.py          # -> data/results.json
-```
-
-## Evaluate the other tasks (1, 2, 4, 5)
-
-```bash
-# scores MCQ tasks by accuracy, open tasks by the LLM judge
-python -m src.eval_task --task task1 --model gemini-2.5-flash
-python -m src.eval_task --task task2 --model gemini-2.5-flash
-python -m src.eval_task --task task4 --model gemini-2.5-flash
-python -m src.eval_task --task task5 --model gemini-2.5-flash
-# writes data/<task>_results.json, shown on each task's Evaluate tab
-```
-
-API keys are read from the environment (`GEMINI_API_KEY`), never committed.
-
-## Task 1 dataset splits
-
-Task 1 has separate initial and extended release files. Both contain only
-`task1_next_poi_category` records:
-
-- `data/benchmark/task1/task1_initial_400.jsonl` contains up to 400 items for
-  the initial release, app demo, baseline evaluation, and first experiments.
-- `data/benchmark/task1/task1_extended.jsonl` contains every remaining valid
-  Task 1 item.
-
-Rebuild the normalized Task 1 source and both splits with:
-
-```bash
-python scripts/build_task1_dataset.py
-python scripts/create_task1_splits.py \
-  --input data/processed/task1_all_records.jsonl \
-  --initial-size 400 \
-  --seed 5925
-```
-
-Check `data/benchmark/task1/task1_split_manifest.json` for record counts and
-city, difficulty, and answer-category distributions. Invalid inputs and removed
-duplicate representations are listed in
-`data/benchmark/task1/task1_rejected_records.csv`.
+---
 
 ## Repository structure
 
-```text
-app.py                  Flask app: task registry, routes, evaluation views
-templates/              Server-rendered views (base, items, item, evaluate,
-                        evaluate_generic, generic_items/item, placeholder)
-static/                 Brand assets
-data/
-  *_items.jsonl         Per-task QA items loaded by the app
-  results.json          Task 3 scoreboard
-  *_results.json        Per-task evaluation results (tasks 1, 2, 4, 5)
-  src/                  Raw QA sources (Notion exports) for conversion
-src/
-  fetch_city.py         Pull + flatten a Massive-STEPS city
-  user_overlap.py       2013 vs 2018 user-overlap check
-  build_items.py        Build Task 3 change-detection items (theme-based labelling)
-  llm_zeroshot.py       Task 3 zero-shot LLM track + reasoning judge (Gemini/Anthropic)
-  eval_task.py          Generalised per-task evaluation (MCQ accuracy / open judge)
-  ml_baseline.py        Majority / traditional-ML baseline
-  scoreboard.py         Combine Task 3 tracks -> results.json
-  convert_qa.py         Convert authored QA (Notion/JSONL) into the item schema
-  list_models.py        List models available to your API key
-  evaluate.py           Scoring helpers
-docs/                   Task and dataset documentation
-tests/                  Unit tests
-```
+    src/
+      build_items.py      Task 3 item, label, and probe construction
+      eval_task.py        closed-task evaluation harness
+      llm_zeroshot.py     zero-shot LLM runner
+      evaluate.py         scoring (classification and open)
+      baseline.py         majority / chance baselines
+      scoreboard.py       results aggregation
+    data/
+      task1_items.jsonl ... task5_items.jsonl
+      task3probe_results*.json
+    app.py                Flask web app (Evaluate and Analysis views)
+    templates/
 
-## Contributing
+---
 
-The `main` branch auto-deploys to Railway. Please branch and open a pull request rather
-than committing directly to `main`, and run `python app.py` locally first to confirm it
-starts cleanly.
+## Reproducing
 
-## Status
+    pip install -r requirements.txt --break-system-packages
 
-All five tasks are evaluated with a consistent zero-shot LLM (Gemini 2.5-flash) and shown
-in the app. Task 3 is the fully worked reference (multi-city items, baseline, zero-shot,
-reasoning). Task 5's items are being scaled (more cities, harder items). Deployed on Railway.
+    # a closed task
+    python -m src.eval_task --task task2 --model gemini-2.5-flash --sleep 2
+
+    # Task 3 probe control
+    python -m src.build_items
+    python -m src.eval_task --task task3 --model gemini-2.5-flash --sleep 2
+
+Set the API key in your environment before running. Results are frozen;
+`data/*.json` holds the reported numbers.
+
+---
+
+## Findings
+
+- **Small samples mislead in both directions.** Every headline number moved once
+  scaled to hundreds of items: Task 1 0.60 to 0.27, Task 2 0.50 to 0.69,
+  Task 4 0.58 to 0.68, Task 5 1.00 to 0.60.
+- **The change-label schema is blind to declines** — it takes the maximum over
+  rising themes only, so a dominant decline cannot be named.
+- **The LLM judge scores correct answers low** — 37 of 385 Task 4 items scored
+  0.5 or below despite naming the gold category, so open-task scores are floors.
+- **Aggregate labels misrepresent sub-units** — a city's single change label
+  describes only a minority of its own neighbourhoods.
+
+---
+
+## Data and ethics
+
+Built on Massive-STEPS (Wongso, Xue and Salim, 2025), derived from Foursquare
+check-ins. User IDs are anonymised and all reporting is aggregate. Mobility
+traces carry re-identification risk even when anonymised; see the data card and
+ethics section in the report.
+
+## Citation
+
+Wongso, W., Xue, H., and Salim, F. D. (2025). Massive-STEPS: Massive Semantic
+Trajectories for Understanding POI Check-ins — Dataset and Benchmarks.
+arXiv:2505.11239.
